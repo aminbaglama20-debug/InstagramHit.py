@@ -14,28 +14,21 @@ from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
 from user_agent import generate_user_agent
 
+# Fix Railway container TERM error
+os.environ.setdefault("TERM", "xterm")
+
 # ================== TELEGRAM CONFIG (ENV VARS) ==================
 TG_BOT_TOKEN = os.getenv("TG_BOT_TOKEN", "").strip()
 TG_CHAT_ID   = os.getenv("TG_CHAT_ID", "").strip()
 
 if not TG_BOT_TOKEN or not TG_CHAT_ID:
-    print("\033[1;91m==================================================")
-    print("  [X] TG_BOT_TOKEN / TG_CHAT_ID missing!")
-    print("  [X] Set environment variables before running.")
-    print("  [X] Example (Linux/VPS):")
-    print("      export TG_BOT_TOKEN='123456:ABC...'")
-    print("      export TG_CHAT_ID='1866858814'")
-    print("==================================================\033[0m")
+    print("\033[1;91m[X] TG_BOT_TOKEN / TG_CHAT_ID missing!\033[0m")
     sys.exit(1)
 # =================================================================
 
 EXPIRY_DATE = datetime(2027, 12, 13, 23, 59, 59)
 if datetime.now() > EXPIRY_DATE:
-    os.system('cls' if os.name == 'nt' else 'clear')
-    print("\033[1;91m==================================================")
-    print("  [X] TOOL EXPIRED!")
-    print("  [X] Please contact @Senselessme for a new version.")
-    print("==================================================\033[0m")
+    print("\033[1;91m[X] TOOL EXPIRED! Contact @Senselessme\033[0m")
     sys.exit()
 
 MIN_FOLLOWERS = 5
@@ -57,9 +50,8 @@ ORANGE = "\033[38;5;208m"
 PINK = "\033[38;5;213m"
 GOLD = "\033[38;5;226m"
 BRED = "\033[38;5;196m"
-CB = "\033[1m"
 
-BANNER = """
+BANNER = r"""
 \033[38;5;213m
 ⠀⠀⠀⠠⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
 ⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
@@ -89,7 +81,9 @@ BANNER = """
 """
 
 def clear_screen():
-    os.system('cls' if os.name == 'nt' else 'clear')
+    # Only clear if interactive terminal; Railway logs me error nahi aayega
+    if sys.stdout.isatty():
+        os.system('cls' if os.name == 'nt' else 'clear')
 
 def boot():
     clear_screen()
@@ -101,30 +95,23 @@ def boot():
         ("Engine Ready", GREEN),
     ]
     for step, color in steps:
-        spin = ["◐", "◓", "◑", "◒"]
-        for i in range(8):
-            sys.stdout.write(f"\r  {color}{spin[i % 4]}{R} {W}{step}{R}   ")
-            sys.stdout.flush()
-            time.sleep(0.03)
-        sys.stdout.write(f"\r  {GREEN}[OK]{R} {W}{step}{R}      \n")
+        print(f"  {color}◐{R} {W}{step}{R}")
         sys.stdout.flush()
-    time.sleep(0.4)
+        time.sleep(0.15)
+        print(f"  {GREEN}[OK]{R} {W}{step}{R}")
+        sys.stdout.flush()
 
 boot()
 
-print(CYAN + "  ╭─[" + W + " auto config " + CYAN + "]")
-print(CYAN + "  ├─►" + W + " loading config...".ljust(50) + R, end="")
-time.sleep(0.8)
-print(" " + GREEN + "[OK]" + R)
-
-print(CYAN + "  ├─►" + W + " auto starting engine...".ljust(50) + R, end="")
-time.sleep(0.8)
-print(" " + GREEN + "[OK]" + R)
-
+print(CYAN + "  ├─►" + W + " loading config..." + R, " " + GREEN + "[OK]" + R)
+print(CYAN + "  ├─►" + W + " auto starting engine..." + R, " " + GREEN + "[OK]" + R)
+sys.stdout.flush()
 
 hits = 0
 good = 0
 bad = 0
+ig_token_ok = False
+ig_last_error = "not tried"
 start_ts = time.time()
 _display_lock = threading.Lock()
 _file_lock = threading.Lock()
@@ -137,14 +124,27 @@ def format_uptime():
 
 def display():
     with _display_lock:
-        stats_line = (
-            f"\r{CYAN}┃ {GOLD}✦ {W}{format_uptime()} "
+        # Railway line-based logs ke liye newline zaroori hai
+        print(
+            f"{CYAN}┃ {GOLD}✦ {W}{format_uptime()} "
             f"{CYAN}┃ {GREEN}✦ GOOD:{W}{good} "
             f"{CYAN}┃ {GOLD}✦ HITS:{W}{hits} "
-            f"{CYAN}┃ {BRED}✦ BAD:{W}{bad} {CYAN}┃   "
+            f"{CYAN}┃ {BRED}✦ BAD:{W}{bad} {CYAN}┃{R}"
         )
-        sys.stdout.write(stats_line)
         sys.stdout.flush()
+
+def heartbeat():
+    """Har 10 sec status print karega taaki Railway logs me pata chale script zinda hai"""
+    while True:
+        time.sleep(10)
+        tok_state = "OK" if ig_token_ok else f"FAIL({ig_last_error})"
+        with _display_lock:
+            print(
+                f"{PURPLE}[HEARTBEAT]{R} up={format_uptime()} | "
+                f"GOOD={good} HITS={hits} BAD={bad} | "
+                f"IG_TOKEN={tok_state}"
+            )
+            sys.stdout.flush()
 
 class GoogleEngine:
     def __init__(self):
@@ -322,11 +322,22 @@ class InstagramEngine:
         self.lsd = None
         self.doc_id = "26672929172408668"
         self.lock = threading.Lock()
+        self._last_token_try = 0
+        self._last_err = ""
 
     def _ensure_tokens(self):
+        global ig_token_ok, ig_last_error
         with self.lock:
             if self.csrf and self.lsd:
+                ig_token_ok = True
                 return True
+            # 80 threads ek saath IG ko hit na karein -> 10 sec cooldown
+            now = time.time()
+            if now - self._last_token_try < 10:
+                ig_last_error = self._last_err or "cooldown"
+                return False
+            self._last_token_try = now
+
         try:
             headers = {
                 'User-Agent': "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36",
@@ -344,9 +355,20 @@ class InstagramEngine:
                     with self.lock:
                         self.csrf = csrf
                         self.lsd = lsd
+                        self._last_err = ""
+                    ig_token_ok = True
+                    ig_last_error = "OK"
                     return True
-        except Exception:
-            pass
+                else:
+                    self._last_err = "no csrf/lsd in page"
+                    ig_last_error = self._last_err
+            else:
+                self._last_err = f"HTTP {response.status_code}"
+                ig_last_error = self._last_err
+        except Exception as e:
+            self._last_err = f"err:{str(e)[:40]}"
+            ig_last_error = self._last_err
+        ig_token_ok = False
         return False
 
     def _check_bloks(self, email):
@@ -469,28 +491,25 @@ class InstagramEngine:
                 user = response.json().get('data', {}).get('user')
                 if user and user.get('username'):
                     return user
-        except Exception:
-            pass
+                else:
+                    ig_last_error = "graphql user=None"
+            else:
+                ig_last_error = f"graphql HTTP {response.status_code}"
+        except Exception as e:
+            ig_last_error = f"graphql err:{str(e)[:40]}"
         return None
 
 class ReportManager:
     def __init__(self):
-        # Pulled from environment variables — safe for deploy
         self.tg_token = TG_BOT_TOKEN
         self.tg_chat  = TG_CHAT_ID
 
     def setup(self):
-        # No input prompts — fully auto
         print(CYAN + "  ╭─[" + W + " telegram auto-config " + CYAN + "]")
-        print(CYAN + "  ├─►" + W + " bot token loaded   ".ljust(50) + R, end="")
-        time.sleep(0.4)
-        print(" " + GREEN + "[OK]" + R)
-        print(CYAN + "  ├─►" + W + " chat id loaded     ".ljust(50) + R, end="")
-        time.sleep(0.4)
-        print(" " + GREEN + "[OK]" + R)
-        print(CYAN + "  ╰─►" + W + " auto-report enabled".ljust(50) + R, end="")
-        time.sleep(0.4)
-        print(" " + GREEN + "[OK]" + R)
+        print(CYAN + "  ├─►" + W + " bot token loaded   " + GREEN + "[OK]" + R)
+        print(CYAN + "  ├─►" + W + " chat id loaded     " + GREEN + "[OK]" + R)
+        print(CYAN + "  ╰─►" + W + " auto-report enabled" + GREEN + "[OK]" + R)
+        sys.stdout.flush()
 
     def _send_telegram_with_retry(self, bot_token, target_chat, msg, retries=3, delay=2):
         if not bot_token or not target_chat:
@@ -648,6 +667,9 @@ reporter.setup()
 google = GoogleEngine()
 insta = InstagramEngine()
 
+# Heartbeat thread start karo
+threading.Thread(target=heartbeat, daemon=True).start()
+
 def process_user():
     global hits, good, bad
     while True:
@@ -655,7 +677,7 @@ def process_user():
             user_id = random.randint(2500000000, 21254029834)
             user_data = insta.get_user_data(user_id)
             if not user_data:
-                time.sleep(random.uniform(0.05, 0.15))
+                time.sleep(0.5)
                 continue
 
             username = user_data.get('username')
@@ -664,7 +686,7 @@ def process_user():
 
             followers = user_data.get('follower_count', 0)
             if followers < MIN_FOLLOWERS:
-                time.sleep(random.uniform(0.02, 0.08))
+                time.sleep(0.05)
                 continue
 
             email = f"{username}@gmail.com"
@@ -692,6 +714,7 @@ def process_user():
                     }
                     console_msg, telegram_msg = reporter.format_result(profile)
                     print('\n' + console_msg)
+                    sys.stdout.flush()
 
                     plain_msg = re.sub(r'<[^>]+>', '', telegram_msg)
                     reporter.save_to_file(plain_msg)
@@ -701,13 +724,17 @@ def process_user():
                     bad += 1
                 display()
 
-            time.sleep(random.uniform(0.05, 0.15))
+            time.sleep(random.uniform(0.1, 0.3))
 
-        except Exception:
-            time.sleep(random.uniform(0.1, 0.2))
+        except Exception as e:
+            print(f"{RED}[worker error] {str(e)[:100]}{R}")
+            sys.stdout.flush()
+            time.sleep(0.5)
             continue
 
 if __name__ == "__main__":
+    print(f"{GREEN}[*] Starting {THREADS} workers...{R}")
+    sys.stdout.flush()
     with ThreadPoolExecutor(max_workers=THREADS) as executor:
         for _ in range(THREADS):
             executor.submit(process_user)
