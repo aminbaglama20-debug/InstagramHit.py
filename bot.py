@@ -44,7 +44,8 @@ if datetime.now() > EXPIRY_DATE:
     print("==================================================\033[0m")
     sys.exit()
 
-MIN_FOLLOWERS = 5
+# ✅ FIXED: followers limit 0 (0, 1, 2 sab chalega)
+MIN_FOLLOWERS = 0
 THREADS = 80
 
 R = "\033[0m"
@@ -550,8 +551,8 @@ class ReportManager:
                 f.write(f'{msg}\n')
 
     def _get_monetization_status(self, data):
-        followers = data.get('follower_count', 0)
-        posts = data.get('media_count', 0)
+        followers = data.get('follower_count') or 0
+        posts = data.get('media_count') or 0
         is_private = data.get('is_private', True)
         if followers >= 50 and posts >= 0 and not is_private:
             return "✅ Eligible"
@@ -593,6 +594,7 @@ class ReportManager:
     def format_result(self, data):
         username = data.get('username', '')
         full_name = data.get('full_name', '')
+        # ✅ FIXED: None-safe followers/following/posts
         followers = data.get('follower_count') or 0
         following = data.get('following_count') or 0
         posts = data.get('media_count') or 0
@@ -695,8 +697,9 @@ def process_user():
             if not username:
                 continue
 
-            followers = user_data.get('follower_count', 0)
-            if followers < MIN_FOLLOWERS:
+            # ✅ FIXED: 0/1/2 followers bhi allowed, aur None safe
+            followers = user_data.get('follower_count') or 0
+            if MIN_FOLLOWERS > 0 and followers < MIN_FOLLOWERS:
                 time.sleep(random.uniform(0.02, 0.08))
                 continue
 
