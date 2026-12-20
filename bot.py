@@ -154,6 +154,7 @@ bad = 0
 start_ts = time.time()
 _display_lock = threading.Lock()
 _file_lock = threading.Lock()
+_last_log_ts = 0
 
 def format_uptime():
     sec = int(time.time() - start_ts)
@@ -162,6 +163,7 @@ def format_uptime():
     return f"{h:02d}:{m:02d}:{s:02d}"
 
 def display():
+    global _last_log_ts
     with _display_lock:
         stats_line = (
             f"\r{CYAN}┃ {GOLD}✦ {W}{format_uptime()} "
@@ -171,6 +173,17 @@ def display():
         )
         sys.stdout.write(stats_line)
         sys.stdout.flush()
+
+        # Railway / cloud logs ke liye har 10 sec newline
+        now = time.time()
+        if now - _last_log_ts >= 10:
+            _last_log_ts = now
+            plain = (
+                f"[STATS] Uptime={format_uptime()} | "
+                f"GOOD={good} | HITS={hits} | BAD={bad}"
+            )
+            sys.stdout.write("\n" + plain + "\n")
+            sys.stdout.flush()
 
 class GoogleEngine:
     def __init__(self):
@@ -237,6 +250,7 @@ class GoogleEngine:
                     with self._tl_lock:
                         with open('tl.txt', 'w', encoding='utf-8') as f:
                             f.write(tl + '//' + host + '\n')
+                    print(f"[TL] Updated token: {tl[:15]}...", flush=True)
                     time.sleep(random.uniform(10, 30))
                     continue
             except Exception:
@@ -274,6 +288,7 @@ class GoogleEngine:
                     with self._tl_lock:
                         with open('tl.txt', 'w', encoding='utf-8') as f:
                             f.write(tl + '//' + host + '\n')
+                    print(f"[TL] Updated token: {tl[:15]}...", flush=True)
                     time.sleep(random.uniform(10, 30))
                     continue
             except Exception:
